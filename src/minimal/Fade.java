@@ -18,7 +18,7 @@ import javafx.stage.Stage;
 public class Fade extends Application {
     private static final int DEFAULT_WIDTH = 800;
     private static final int DEFAULT_HEIGHT = 600;
-    private static final int DEFAULT_CELL_SIZE = 8;
+    private static final int DEFAULT_CELL_SIZE = 2;
     private static final long MAX_FRAME_BYTES = 128L * 1024 * 1024;
     /** Simulation ticks that must elapse before the screen is painted again. */
     private static final int TICKS_PER_PAINT = 1;

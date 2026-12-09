@@ -26,6 +26,10 @@ final class WorldRenderer {
     /** Colour bound to the background index: what an empty grid shows. */
     private static final Color BACKGROUND_COLOR = Color.LIGHTGRAY;
     private static final WritablePixelFormat<ByteBuffer> PIXEL_FORMAT = PixelFormat.getByteBgraInstance();
+    /** Sine of 45 degrees: the height the walk reaches when it meets the diagonal. */
+    private static final double SIN_45 = Math.sqrt(2.0) / 2.0;
+    /** Ticks between two drawings of the turning figure: one degree of turn per draw. */
+    private static final int TICKS_PER_STEP = 10;
 
     private final GraphicsContext graphics;
     private final int width;
@@ -62,7 +66,7 @@ final class WorldRenderer {
 
     private void initialize() {
         fillPalette();
-        simulation.initialize(cells);
+        simulation.initialize(cells,this);
         renderFrame();
     }
 
@@ -71,10 +75,10 @@ final class WorldRenderer {
      * gives every other index its own colour so that a random pick always shows.
      */
     private void fillPalette() {
-        setColor(BACKGROUND_VALUE, BACKGROUND_COLOR);
-        setColor(1, Color.DODGERBLUE);
+        setPaletteColor(BACKGROUND_VALUE, BACKGROUND_COLOR);
+        setPaletteColor(1, Color.DODGERBLUE);
         for (int index = 2; index < palette.length; index++) {
-            setColor(index, Color.hsb(360.0 * index / palette.length, 0.75, 0.95));
+            setPaletteColor(index, Color.hsb(360.0 * index / palette.length, 0.75, 0.95));
         }
     }
 
@@ -175,6 +179,34 @@ final class WorldRenderer {
         }
     }
 
+    void draw(long iterations){
+        //drawCircle(cells.columns()/2, cells.rows()/2,cells.rows()/2,1);
+
+        if (iterations % TICKS_PER_STEP != 0) return;
+
+        int x=cells.columns() / 2;
+        int y=cells.rows() / 2;
+        int r=y;
+        int sides=7;
+        double initialAngle=iterations / (double) TICKS_PER_STEP;
+        // The first vertex has to turn with the rest: pinning it to the axis leaves a segment
+        // that is not a side of the figure and cuts across it.
+        int[] first=pointAtAngle(r,initialAngle);
+        int lastX=x + first[0];
+        int lastY=y + first[1];
+        for (int side = 1; side <= sides; side++) {
+            double angle = (360.0 * side / sides)+initialAngle;
+            int[] point=   pointAtAngle(r,angle);
+            int nextX=x + point[0];
+            int nextY=y + point[1];
+
+            drawLine(lastX, lastY, nextX, nextY, 1);
+
+            lastX=nextX;
+            lastY=nextY;
+        }
+
+    }
     /** Draws the outline of a circle with the midpoint algorithm. */
     void drawCircle(int centerX, int centerY, int radius, int value) {
         requirePaletteValue(value);
@@ -225,6 +257,67 @@ final class WorldRenderer {
         }
     }
 
+    /**
+     * Point of the circle at the given angle, with the same walk as {@link #drawCircle}: the
+     * angle picks the octant, which is the step's point the angle asks for out of the eight
+     * the walk writes, and instead of running to the diagonal the walk stops at the step the
+     * angle covers, so 48 degrees stops on the step of the 45 to 90 octant that covers the 3
+     * degrees left. The step is estimated without trigonometry; the point returned is one the
+     * walk really visits, not a spot worked out by hand.
+     *
+     * @param radius  radius in cells, zero or more
+     * @param degrees angle, growing from +X towards the top of the screen and repeating
+     *                every turn
+     * @return the offset from the centre, {@code {x, y}}; rows grow downwards, so a point
+     *         above the centre has a negative {@code y}
+     */
+    int[] pointAtAngle(int radius, double degrees) {
+        requireRadius(radius);
+        double turn = degrees % 360.0;
+        if (turn < 0) {
+            turn += 360.0;
+        }
+        int octant = (int) (turn / 45.0);
+        // Each octant measures the angle from the axis it starts at, the diagonal in the odd
+        // ones, so those run the same arc from the far end; hence the subtraction.
+        double insideOctant = octant % 2 == 0
+                ? turn - octant * 45.0
+                : (octant + 1) * 45.0 - turn;
+
+        // Spreading the angle evenly over the steps falls short, because the walk climbs one
+        // row per step and its height follows the sine, not the angle: half the octant lands
+        // on 20.7 degrees instead of 22.5. The straight line from the axis to the diagonal
+        // lands within half a degree, and its height read off that line is the sine to run;
+        // the quotient of the line's two coordinates is its tangent, hence the Pythagorean
+        // step back to the sine.
+        double share = insideOctant / 45.0;
+        double lineY = share * SIN_45;     // t·sin 45°
+        double lineX = 1.0 - share * (1.0 - SIN_45); // 1 − t·(1 − cos 45°)
+        double tangent = lineY / lineX;
+        int steps = (int) Math.round(radius * tangent / Math.sqrt(1.0 + tangent * tangent));
+
+        // The step is a guess at how far the angle is; the walk now hands back the point it
+        // really visits there.
+        int x = radius;
+        int y = 0;
+        int error = 1 - radius;
+        for (int step = 0; step < steps; step++) {
+            y++;
+            if (error < 0) {
+                error += 2 * y + 1;
+            } else {
+                x--;
+                error += 2 * (y - x) + 1;
+            }
+        }
+
+        // The eight points of the step, in the order drawCircle writes them, with the row
+        // negated: the grid grows downwards and 90 degrees must point at the top.
+        int[] offsetsX = {x, y, -y, -x, -x, -y, y, x};
+        int[] offsetsY = {-y, -x, -x, -y, y, x, x, y};
+        return new int[] {offsetsX[octant], offsetsY[octant]};
+    }
+
     /** Resets every cell to the background index, at full intensity. */
     void clearCells() {
         cells.fill(BACKGROUND_VALUE);
@@ -258,7 +351,7 @@ final class WorldRenderer {
         }
     }
 
-    private void setColor(int index, Color color) {
+    private void setPaletteColor(int index, Color color) {
         palette[index][0] = (byte) Math.round(color.getBlue() * 255);
         palette[index][1] = (byte) Math.round(color.getGreen() * 255);
         palette[index][2] = (byte) Math.round(color.getRed() * 255);
